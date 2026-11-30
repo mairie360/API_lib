@@ -111,7 +111,7 @@ fn mair_680_hs256_tokens_are_refused_even_while_jwt_secret_is_set() {
     let legacy = encode(
         &Header::new(Algorithm::HS256),
         &Claims::new("42", "Admin", in_one_hour()).with_session_id("7"),
-        &EncodingKey::from_secret(STRONG_SECRET.as_bytes()),
+        &EncodingKey::from_secret(STRONG_SECRET.as_bytes()).unwrap(),
     )
     .unwrap();
     for secret in [Some(STRONG_SECRET), None] {
@@ -138,7 +138,7 @@ fn mair_680_hs256_signed_with_the_public_key_is_refused() {
     let forged = encode(
         &Header::new(Algorithm::HS256),
         &Claims::new("1", "Admin", in_one_hour()),
-        &EncodingKey::from_secret(TEST_JWT_PUBLIC_KEY.as_bytes()),
+        &EncodingKey::from_secret(TEST_JWT_PUBLIC_KEY.as_bytes()).unwrap(),
     )
     .unwrap();
     with_keys(Some(TEST_JWT_PUBLIC_KEY), None, None, || {
@@ -357,10 +357,15 @@ fn mair_680_a_blank_jwt_secret_never_verifies_nor_signs_hs256() {
     // Review finding: with the public key set, a blank JWT_SECRET passes the configuration check;
     // it must not become an empty HMAC key that anybody can sign with.
     for blank in ["", "   "] {
+        // An empty HMAC key is refused when it is built, so nobody can sign with it: for that
+        // case the forged token is signed with any other secret, and must be refused all the same.
+        let key = EncodingKey::from_secret(blank.as_bytes())
+            .or_else(|_| EncodingKey::from_secret(b"any-other-secret"))
+            .unwrap();
         let forged = encode(
             &Header::new(Algorithm::HS256),
             &Claims::new("1", "Admin", in_one_hour()),
-            &EncodingKey::from_secret(blank.as_bytes()),
+            &key,
         )
         .unwrap();
         with_keys(Some(TEST_JWT_PUBLIC_KEY), None, Some(blank), || {

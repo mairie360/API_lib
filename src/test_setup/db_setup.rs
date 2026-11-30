@@ -26,14 +26,23 @@ const HEALTHCHECK_ATTEMPTS: u32 = 100;
 /// gives each one [`TEST_API_ROLE_PASSWORD`] so the tests can connect as the API's role
 /// (MAIR-556): a superuser ignores the `GRANT`s, so a query the role may not run would only fail
 /// in staging.
-pub const API_ROLES: [&str; 6] = [
+///
+/// `mairie360_api` is the role of the single business API and `auth_api` the role of the
+/// authentication API; the five per-domain roles before them belong to the former APIs.
+pub const API_ROLES: [&str; 8] = [
     "core_api",
     "project_api",
     "calendar_api",
     "message_api",
     "elearning_api",
     "compliance_api",
+    "mairie360_api",
+    "auth_api",
 ];
+
+/// Roles of [`API_ROLES`] that may not call `check_access()`: the authentication API serves no
+/// resource, so its role has no grant on the access guard.
+pub const ROLES_WITHOUT_ACCESS_GUARD: [&str; 1] = ["auth_api"];
 
 /// Password of every role of [`API_ROLES`] in the test database.
 pub const TEST_API_ROLE_PASSWORD: &str = "api-role-test-password";

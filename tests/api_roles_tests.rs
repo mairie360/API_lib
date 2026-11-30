@@ -94,7 +94,7 @@ async fn every_api_role_runs_the_middleware_queries() {
     }
 }
 
-/// MAIR-1239: the business API and the authentication API each connect with a role of their own.
+/// The business API and the authentication API each connect with a role of their own.
 /// The business role reads what its modules serve; the authentication role reads the credentials
 /// a sign-in checks and no business table, and the business tables stay closed to it.
 #[tokio::test]

@@ -88,6 +88,17 @@ async fn every_api_role_runs_the_middleware_queries() {
             .await;
         if ROLES_WITHOUT_ACCESS_GUARD.contains(&role) {
             assert!(access.is_err(), "{role} must not be granted check_access");
+            // The lib error hides the SQLSTATE: ask again on a plain connection, so a lost
+            // connection cannot pass for a refusal.
+            let error = sqlx::query("SELECT check_access($1, 'document', 'read', 1)")
+                .bind(i32::try_from(alice).expect("seeded id fits in an INT"))
+                .fetch_optional(&raw_pool(&get_shared_db_as(role).await).await)
+                .await
+                .expect_err("check_access must be refused");
+            let code = error
+                .as_database_error()
+                .and_then(sqlx::error::DatabaseError::code);
+            assert_eq!(code.as_deref(), Some(INSUFFICIENT_PRIVILEGE), "{role}");
         } else {
             access.unwrap_or_else(|e| panic!("{role}: check_access failed: {e}"));
         }

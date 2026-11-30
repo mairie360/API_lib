@@ -7,3 +7,10 @@ lint_fix = "fmt --all"
 
 # This alias checks the code
 check_code = "clippy --all-targets --all-features -- -D warnings"
+
+# Tag of the ghcr.io/mairie360/database and liquibase-migrations images this crate's own tests
+# start: `dev`, the last build of the Database main branch, because `API_ROLES` lists roles a
+# released image may not have yet. Only read when cargo runs here: a consumer keeps the default
+# pinned in `test_setup::db_setup` or its own value. An exported TEST_DB_VERSION still wins.
+[env]
+TEST_DB_VERSION = "dev"

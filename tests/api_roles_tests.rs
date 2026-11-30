@@ -10,7 +10,7 @@ use mairie360_api_lib::database::db_interface::Database;
 use mairie360_api_lib::database::query_views::{
     HasAccessQueryView, IsAdminQueryView, IsUserActiveByIdQueryView,
 };
-use mairie360_api_lib::test_setup::db_setup::API_ROLES;
+use mairie360_api_lib::test_setup::db_setup::{API_ROLES, ROLES_WITHOUT_ACCESS_GUARD};
 use mairie360_api_lib::test_setup::http_setup::{test_app_state_as, SeededUser};
 use mairie360_api_lib::test_setup::queries_setup::{get_shared_db, get_shared_db_as};
 use serial_test::serial;
@@ -83,10 +83,83 @@ async fn every_api_role_runs_the_middleware_queries() {
             .await
             .unwrap_or_else(|e| panic!("{role}: is_admin failed: {e}"));
 
-        let _: i32 = db
-            .fetch_scalar(&HasAccessQueryView::new(alice, "document", "read", Some(1)))
+        let access = db
+            .fetch_scalar::<i32, _>(&HasAccessQueryView::new(alice, "document", "read", Some(1)))
+            .await;
+        if ROLES_WITHOUT_ACCESS_GUARD.contains(&role) {
+            assert!(access.is_err(), "{role} must not be granted check_access");
+            // The lib error hides the SQLSTATE: ask again on a plain connection, so a lost
+            // connection cannot pass for a refusal.
+            let error = sqlx::query("SELECT check_access($1, 'document', 'read', 1)")
+                .bind(i32::try_from(alice).expect("seeded id fits in an INT"))
+                .fetch_optional(&raw_pool(&get_shared_db_as(role).await).await)
+                .await
+                .expect_err("check_access must be refused");
+            let code = error
+                .as_database_error()
+                .and_then(sqlx::error::DatabaseError::code);
+            assert_eq!(code.as_deref(), Some(INSUFFICIENT_PRIVILEGE), "{role}");
+        } else {
+            access.unwrap_or_else(|e| panic!("{role}: check_access failed: {e}"));
+        }
+    }
+}
+
+/// The business API and the authentication API each connect with a role of their own.
+/// The business role reads what its modules serve; the authentication role reads the credentials
+/// a sign-in checks and no business table, and the business tables stay closed to it.
+#[tokio::test]
+#[serial]
+async fn mair_1239_the_business_and_authentication_roles_keep_to_their_perimeter() {
+    let business = raw_pool(&get_shared_db_as("mairie360_api").await).await;
+    for sql in [
+        "SELECT title FROM projects LIMIT 1",
+        "SELECT name FROM events LIMIT 1",
+        "SELECT content FROM messages LIMIT 1",
+        "SELECT title FROM courses LIMIT 1",
+    ] {
+        sqlx::query(sql)
+            .fetch_optional(&business)
             .await
-            .unwrap_or_else(|e| panic!("{role}: check_access failed: {e}"));
+            .unwrap_or_else(|e| panic!("mairie360_api: {sql}: {e}"));
+    }
+    for sql in [
+        "DELETE FROM users WHERE id = -1",
+        "SELECT * FROM users_audit_log LIMIT 1",
+    ] {
+        let error = sqlx::query(sql)
+            .fetch_optional(&business)
+            .await
+            .expect_err("mairie360_api must not run this query");
+        let code = error.as_database_error().and_then(DatabaseError::code);
+        assert_eq!(code.as_deref(), Some(INSUFFICIENT_PRIVILEGE), "{sql}");
+    }
+
+    let authentication = raw_pool(&get_shared_db_as("auth_api").await).await;
+    for sql in [
+        "SELECT id, password, first_connect FROM users LIMIT 1",
+        "SELECT id FROM sessions LIMIT 1",
+    ] {
+        sqlx::query(sql)
+            .fetch_optional(&authentication)
+            .await
+            .unwrap_or_else(|e| panic!("auth_api: {sql}: {e}"));
+    }
+    for sql in [
+        "SELECT title FROM projects LIMIT 1",
+        "SELECT name FROM events LIMIT 1",
+        "SELECT content FROM messages LIMIT 1",
+        "SELECT title FROM courses LIMIT 1",
+        "SELECT name FROM groups LIMIT 1",
+        "UPDATE users SET is_archived = TRUE WHERE id = -1",
+        "DELETE FROM sessions WHERE user_id = -1",
+    ] {
+        let error = sqlx::query(sql)
+            .fetch_optional(&authentication)
+            .await
+            .expect_err("auth_api must not run this query");
+        let code = error.as_database_error().and_then(DatabaseError::code);
+        assert_eq!(code.as_deref(), Some(INSUFFICIENT_PRIVILEGE), "{sql}");
     }
 }
 

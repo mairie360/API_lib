@@ -80,7 +80,7 @@ fn legacy_admin_token(user_id: u64) -> String {
     encode(
         &Header::new(Algorithm::HS256),
         &Claims::new(&user_id.to_string(), "Admin", in_one_hour()),
-        &EncodingKey::from_secret(OLD_SHARED_SECRET.as_bytes()),
+        &EncodingKey::from_secret(OLD_SHARED_SECRET.as_bytes()).unwrap(),
     )
     .unwrap()
 }

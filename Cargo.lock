@@ -3305,10 +3305,11 @@ dependencies = [
 
 [[package]]
 name = "resend-rs"
-version = "0.37.0"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "723538d4e917b9e6f9d5c6e0ab63ffed6974f89438a3b8ec663b048d851563bc"
+checksum = "3f004e2ef255fad3de5500088e20a04ddc3f8f94da50bf8d6cfebf298645df69"
 dependencies = [
+ "base64 0.23.1",
  "ecow",
  "futures-timer",
  "getrandom 0.4.3",
@@ -3729,9 +3730,9 @@ checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
 
 [[package]]
 name = "sha2"
-version = "0.11.1"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures",

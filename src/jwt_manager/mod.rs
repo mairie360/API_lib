@@ -41,8 +41,8 @@ pub use validate_jwt_config::{
 mod session_keys;
 pub use session_keys::{
     parse_public_keys, parse_signing_key, session_jwks, session_public_keys, session_signing_key,
-    SessionKeyError, SessionPublicKey, SessionSigningKey, PRIVATE_KEY_ENV, PUBLIC_KEY_ENV,
-    SESSION_JWT_AUDIENCE, SESSION_JWT_ISSUER,
+    shared_session_public_keys, SessionKeyError, SessionPublicKey, SessionSigningKey,
+    PRIVATE_KEY_ENV, PUBLIC_KEY_ENV, SESSION_JWT_AUDIENCE, SESSION_JWT_ISSUER,
 };
 
 mod session_revocation;

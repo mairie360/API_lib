@@ -1,6 +1,6 @@
 use super::check_jwt_validity::resolve_session_user;
 use super::error::JWTCheckError;
-use super::session_keys::session_public_keys;
+use super::session_keys::shared_session_public_keys;
 use crate::smart_db::SmartDatabase;
 use jsonwebtoken::{decode_header, Algorithm, Header};
 
@@ -9,10 +9,7 @@ use jsonwebtoken::{decode_header, Algorithm, Header};
 fn is_core_token(header: &Header) -> bool {
     header.alg == Algorithm::EdDSA
         && header.kid.as_deref().is_some_and(|kid| {
-            session_public_keys()
-                .unwrap_or_default()
-                .iter()
-                .any(|key| key.kid() == kid)
+            shared_session_public_keys().is_ok_and(|keys| keys.iter().any(|key| key.kid() == kid))
         })
 }
 

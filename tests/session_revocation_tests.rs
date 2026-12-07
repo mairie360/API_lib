@@ -6,9 +6,10 @@
 
 use actix_web::{http::StatusCode, test, web, App, HttpResponse};
 use mairie360_api_lib::jwt_manager::{
-    decode_jwt, generate_bound_session_jwt, generate_jwt, generate_session_jwt, is_session_revoked,
-    mark_session_revoked, publish_session_state, read_session_state, revoke_session,
-    revoked_session_key, session_state_key, SessionBinding, SessionState, SessionStatus,
+    cache_active_session, decode_jwt, generate_bound_session_jwt, generate_jwt,
+    generate_session_jwt, is_session_revoked, mark_session_revoked, publish_revoked_sessions,
+    publish_session_state, read_session_state, revoke_session, revoked_session_key,
+    session_state_key, SessionBinding, SessionState, SessionStatus, MAX_CHECKED_STATE_TTL_SECONDS,
     REVOKED_SESSION_KEY_PREFIX,
 };
 use mairie360_api_lib::redis::redis_interface::Redis;
@@ -354,4 +355,66 @@ fn mair_773_a_bound_session_token_carries_its_device_key_and_network() {
     let unbound = decode_jwt(&generate_session_jwt("1", "", None).unwrap()).unwrap();
     assert_eq!(unbound.device_key_thumbprint(), None);
     assert_eq!(unbound.network(), None);
+}
+
+#[tokio::test]
+#[serial]
+async fn mair_1292_an_active_state_cached_after_a_database_check_lives_one_minute_at_most() {
+    setup();
+    let (_redis, config) = start_redis_container().await;
+    let redis = Redis::new(&config.url);
+
+    let sid = unique_sid();
+    assert!(cache_active_session(&redis, &sid, 1, None, 3600)
+        .await
+        .unwrap());
+    let mut conn = get_redis_connection(&config);
+    let ttl: i64 = conn.ttl(session_state_key(&sid)).unwrap();
+    assert!(
+        (1..=i64::try_from(MAX_CHECKED_STATE_TTL_SECONDS).unwrap()).contains(&ttl),
+        "ttl = {ttl}"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn mair_1292_published_revocations_refuse_every_session_given() {
+    setup();
+    let (_container, url) = get_shared_db().await;
+    let (_redis, config) = start_redis_container().await;
+    let app_state = web::Data::new(AppState::new(config.url.clone(), url.clone()).await);
+    let app = protected_app!(app_state);
+
+    let sids = [unique_sid(), unique_sid()];
+    let tokens: Vec<String> = sids
+        .iter()
+        .map(|sid| generate_session_jwt("1", "", Some(sid)).unwrap())
+        .collect();
+    for (sid, token) in sids.iter().zip(&tokens) {
+        publish_session_state(
+            app_state.get_redis(),
+            sid,
+            &SessionState::active_with_token(1, token, None),
+            60,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status_of!(app, token, "/protected"), StatusCode::OK);
+    }
+
+    assert!(publish_revoked_sessions(app_state.get_redis(), &sids, 60).await);
+    for token in &tokens {
+        assert_eq!(
+            status_of!(app, token, "/protected"),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn mair_1292_an_unreachable_redis_reports_the_revocation_as_not_published() {
+    setup();
+    let redis = Redis::new(UNREACHABLE_REDIS);
+    assert!(!publish_revoked_sessions(&redis, &[unique_sid()], 60).await);
 }

@@ -52,7 +52,8 @@ pub use session_revocation::{
 
 mod session_state;
 pub use session_state::{
-    cache_active_session, jwt_hash, mark_session_revoked, publish_session_state,
-    read_session_state, session_state_key, SessionState, SessionStatus,
-    MAX_SESSION_STATE_TTL_SECONDS, SESSION_STATE_KEY_PREFIX,
+    cache_active_session, jwt_hash, mark_session_revoked, publish_revoked_sessions,
+    publish_session_state, read_session_state, session_state_key, SessionState, SessionStatus,
+    MAX_CHECKED_STATE_TTL_SECONDS, MAX_SESSION_STATE_TTL_SECONDS, REVOCATION_PUBLISH_ATTEMPTS,
+    SESSION_STATE_KEY_PREFIX,
 };

@@ -32,8 +32,8 @@ pub enum RedisParam {
 /// The only unprefixed keys are the shared JWT revocation list (`revoked:<sid>`), reachable only
 /// through [`crate::jwt_manager::revoke_session`] / [`crate::jwt_manager::is_session_revoked`].
 ///
-/// Commands used: `GET`, `SET` (with `EX` / `NX` options), `DEL`, `EXISTS`, `EXPIRE`, the ones
-/// the chart's `aclCommands` grant. `SETEX` is **not** granted and must not be used.
+/// Commands used: `GET`, `SET` (with `EX` / `NX` options), `DEL`, `EXISTS`, `EXPIRE`, plus
+/// `INCR` and `TTL` for [`Self::incr_window`], the ones the chart's `aclCommands` grant. `SETEX` is **not** granted and must not be used.
 ///
 /// # Every key expires (MAIR-499)
 ///
@@ -47,6 +47,15 @@ pub enum RedisParam {
 /// let _ = redis.set("key", "value");
 /// # }
 /// ```
+/// Hits counted in a fixed window by [`Redis::incr_window`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowCount {
+    /// Hits counted in the window, this one included (1 for the first hit).
+    pub count: u64,
+    /// Seconds before the window closes and the count starts again (at least 1).
+    pub remaining_seconds: u64,
+}
+
 #[derive(Clone)]
 pub struct Redis {
     inner: Arc<RedisInner>,
@@ -392,6 +401,50 @@ impl Redis {
     /// when Redis rejects the command.
     pub async fn secure_delete(&self, key: &str) -> Result<(), RedisError> {
         self.raw_delete(&self.full_key(key)).await
+    }
+
+    /// Counts one hit on the fixed window `key` and returns the hits counted so far in that window
+    /// with the seconds left before it closes ([`WindowCount`]).
+    ///
+    /// The window is created with its time to live (`SET key 0 EX seconds NX`), then counted with
+    /// `INCR`, which Redis runs atomically: concurrent callers (other requests, other replicas)
+    /// each get a distinct count, so a budget can never be overspent by racing requests, unlike a
+    /// read-modify-write. `INCR` keeps the time to live; if the window expired between the two
+    /// commands, `INCR` recreated it without one and the window gets `seconds` again, so the key
+    /// still expires (MAIR-499).
+    ///
+    /// Needs `INCR` and `TTL` in the chart's `aclCommands` on top of the commands listed on
+    /// [`Redis`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `RedisError::Value` when `seconds` is 0, `RedisError::Pool` when no connection can
+    /// be obtained and `RedisError::Driver` when Redis rejects a command.
+    pub async fn incr_window(&self, key: &str, seconds: u64) -> Result<WindowCount, RedisError> {
+        let full_key = self.full_key(key);
+        self.raw_set_ex(&full_key, 0_i64, seconds, true).await?;
+        let mut conn = self.connection().await?;
+        let count: i64 = redis::cmd("INCR")
+            .arg(&full_key)
+            .query_async(&mut conn)
+            .await
+            .map_err(|e| RedisError::Driver(e.to_string()))?;
+        let ttl: i64 = redis::cmd("TTL")
+            .arg(&full_key)
+            .query_async(&mut conn)
+            .await
+            .map_err(|e| RedisError::Driver(e.to_string()))?;
+        let remaining = if ttl > 0 {
+            u64::try_from(ttl).unwrap_or(seconds)
+        } else {
+            // -1: recreated by `INCR` after the window expired, without a time to live.
+            self.raw_expire(&full_key, seconds).await?;
+            seconds
+        };
+        Ok(WindowCount {
+            count: u64::try_from(count).unwrap_or(0),
+            remaining_seconds: remaining,
+        })
     }
 
     /// Sets the time to live of `key`; a missing key is left alone (`EXPIRE` is a no-op on it).

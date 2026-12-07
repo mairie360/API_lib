@@ -25,6 +25,10 @@ pub const DEFAULT_DB_POOL_MAX_CONNECTIONS: u32 = 10;
 /// [`DB_POOL_IDLE_TIMEOUT_SECS_ENV`] when unset or invalid: sqlx's own default (10 min).
 pub const DEFAULT_DB_POOL_IDLE_TIMEOUT: Duration = Duration::from_mins(10);
 
+/// How long a query waits for a connection of the pool before failing: short, so that while
+/// Postgres is down requests fail fast instead of piling up (sqlx's default is 30 s).
+pub const DB_POOL_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Sizing of the Postgres pool of [`Database`](super::db_interface::Database).
 ///
 /// Every replica of every API of an instance shares Postgres' `max_connections`: size
@@ -93,6 +97,7 @@ impl DbPoolConfig {
             .min_connections(self.min_connections.min(self.max_connections))
             .max_connections(self.max_connections)
             .idle_timeout(self.idle_timeout)
+            .acquire_timeout(DB_POOL_ACQUIRE_TIMEOUT)
     }
 }
 

@@ -1,5 +1,5 @@
 use super::jwt_claims::Claims;
-use super::session_keys::{session_public_keys, SESSION_JWT_AUDIENCE, SESSION_JWT_ISSUER};
+use super::session_keys::{shared_session_public_keys, SESSION_JWT_AUDIENCE, SESSION_JWT_ISSUER};
 use jsonwebtoken::errors::{Error, ErrorKind};
 use jsonwebtoken::{decode, decode_header, Algorithm, Validation};
 
@@ -21,8 +21,8 @@ pub fn decode_jwt(token: &str) -> Result<Claims, Error> {
     let header = decode_header(token)?;
     match header.alg {
         Algorithm::EdDSA => {
-            let keys =
-                session_public_keys().map_err(|_| Error::from(ErrorKind::InvalidKeyFormat))?;
+            let keys = shared_session_public_keys()
+                .map_err(|_| Error::from(ErrorKind::InvalidKeyFormat))?;
             let key = header
                 .kid
                 .as_deref()

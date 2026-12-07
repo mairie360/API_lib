@@ -1,4 +1,4 @@
-//! Asymmetric keys of the session JWTs (MAIR-680).
+//! Asymmetric keys of the session JWTs.
 //!
 //! Only `Core_API` signs session tokens, with the Ed25519 private key of [`PRIVATE_KEY_ENV`].
 //! Every other service only holds the public keys of [`PUBLIC_KEY_ENV`]: it can check a token,
@@ -12,6 +12,8 @@
 //!
 //! Tokens signed with these keys always carry `iss` = [`SESSION_JWT_ISSUER`] and `aud` =
 //! [`SESSION_JWT_AUDIENCE`], both checked by [`super::decode_jwt`].
+
+use std::sync::{Arc, PoisonError, RwLock};
 
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
@@ -44,7 +46,7 @@ const ED25519_PKCS8_PREFIX: [u8; 16] = [
 ];
 
 /// A defect of [`PUBLIC_KEY_ENV`] or [`PRIVATE_KEY_ENV`].
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum SessionKeyError {
     #[error("JWT_PUBLIC_KEY holds no Ed25519 `PUBLIC KEY` PEM block")]
     InvalidPublicKey,
@@ -212,15 +214,58 @@ pub fn parse_signing_key(
     })
 }
 
-/// The public keys of [`PUBLIC_KEY_ENV`]; empty when the variable is unset or blank.
+/// The keys parsed from one value of [`PUBLIC_KEY_ENV`], kept with that value.
+struct ParsedPublicKeys {
+    pem: Option<String>,
+    keys: Result<Arc<[SessionPublicKey]>, SessionKeyError>,
+}
+
+/// Last parse of [`PUBLIC_KEY_ENV`]. The variable is read on every call (a cheap `getenv`) and
+/// parsed again only when its value changed, so a test that changes it at run time is still seen.
+static PUBLIC_KEYS_CACHE: RwLock<Option<ParsedPublicKeys>> = RwLock::new(None);
+
+fn parse_public_key_env(pem: Option<&str>) -> Result<Arc<[SessionPublicKey]>, SessionKeyError> {
+    pem.map_or_else(
+        || Ok(Arc::from(Vec::new())),
+        |pem| parse_public_keys(pem).map(Arc::from),
+    )
+}
+
+/// The public keys of [`PUBLIC_KEY_ENV`], shared: the PEM is decoded and the thumbprints computed
+/// once per value of the variable, not on every request. Empty when the variable is unset or
+/// blank.
+///
+/// # Errors
+///
+/// [`SessionKeyError::InvalidPublicKey`] when the variable is set but malformed.
+pub fn shared_session_public_keys() -> Result<Arc<[SessionPublicKey]>, SessionKeyError> {
+    let pem = get_env_var(PUBLIC_KEY_ENV).filter(|value| !value.trim().is_empty());
+    {
+        let cache = PUBLIC_KEYS_CACHE
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(parsed) = cache.as_ref().filter(|parsed| parsed.pem == pem) {
+            return parsed.keys.clone();
+        }
+    }
+    let keys = parse_public_key_env(pem.as_deref());
+    *PUBLIC_KEYS_CACHE
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = Some(ParsedPublicKeys {
+        pem,
+        keys: keys.clone(),
+    });
+    keys
+}
+
+/// The public keys of [`PUBLIC_KEY_ENV`]; empty when the variable is unset or blank. A copy of
+/// [`shared_session_public_keys`], which the request path uses instead.
 ///
 /// # Errors
 ///
 /// [`SessionKeyError::InvalidPublicKey`] when the variable is set but malformed.
 pub fn session_public_keys() -> Result<Vec<SessionPublicKey>, SessionKeyError> {
-    get_env_var(PUBLIC_KEY_ENV)
-        .filter(|value| !value.trim().is_empty())
-        .map_or_else(|| Ok(Vec::new()), |pem| parse_public_keys(&pem))
+    shared_session_public_keys().map(|keys| keys.to_vec())
 }
 
 /// The signing key of [`PRIVATE_KEY_ENV`], or `None` when the variable is unset or blank (every

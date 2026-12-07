@@ -3,9 +3,8 @@ use serde::de::DeserializeOwned;
 use sqlx::postgres::PgArguments;
 use sqlx::{Arguments, PgPool};
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::database::error::DbError;
@@ -220,31 +219,47 @@ pub struct Database {
 struct DatabaseInner {
     database_url: String,
     pool_config: DbPoolConfig,
-    pool: Mutex<Option<PgPool>>,
+    /// Set once, then read without any lock: `PgPool` is a cheap handle shared by every request.
+    pool: OnceLock<PgPool>,
+}
+
+/// A cell already holding `pool`.
+fn pool_cell(pool: PgPool) -> OnceLock<PgPool> {
+    let cell = OnceLock::new();
+    let _ = cell.set(pool);
+    cell
 }
 
 impl Database {
-    /// Opens the pool sized by [`DbPoolConfig::from_env`], or starts without one (connected
-    /// lazily on the first query) when Postgres is unreachable.
+    /// Opens the pool sized by [`DbPoolConfig::from_env`]. When Postgres is unreachable, the pool
+    /// is created lazily instead: each query then tries to connect on its own (bounded by
+    /// [`DB_POOL_ACQUIRE_TIMEOUT`](super::DB_POOL_ACQUIRE_TIMEOUT)) and the pool recovers as soon as
+    /// Postgres answers, without any query waiting behind another one's connection attempt.
     pub async fn new(database_url: &str) -> Self {
         let pool_config = DbPoolConfig::from_env();
+        let pool = match pool_config.pool_options().connect(database_url).await {
+            Ok(pool) => pool_cell(pool),
+            Err(e) => {
+                tracing::error!(error = %e, "Failed to connect to the database");
+                pool_config
+                    .pool_options()
+                    .connect_lazy(database_url)
+                    .map_or_else(|_| OnceLock::new(), pool_cell)
+            }
+        };
         Self {
             inner: Arc::new(DatabaseInner {
                 database_url: database_url.to_string(),
                 pool_config,
-                pool: match pool_config.pool_options().connect(database_url).await {
-                    Ok(pool) => Mutex::new(Some(pool)),
-                    Err(e) => {
-                        tracing::error!(error = %e, "Failed to connect to the database");
-                        Mutex::new(None)
-                    }
-                },
+                pool,
             }),
         }
     }
 
+    /// Whether the pool holds at least one open connection. Kept `async` for the callers.
+    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     pub async fn is_connected(&self) -> bool {
-        self.inner.pool.lock().await.is_some()
+        self.inner.pool.get().is_some_and(|pool| pool.size() > 0)
     }
 
     /// Connects to Postgres, retrying every second until `timeout` has elapsed (MAIR-423): the
@@ -285,7 +300,7 @@ impl Database {
                         inner: Arc::new(DatabaseInner {
                             database_url: database_url.to_string(),
                             pool_config,
-                            pool: Mutex::new(Some(pool)),
+                            pool: pool_cell(pool),
                         }),
                     })
                 }
@@ -306,40 +321,31 @@ impl Database {
     ///
     /// Returns a [`DbError`] when no connection can be obtained or the query fails.
     pub async fn ping(&self) -> Result<(), DbError> {
-        let pool = self.get_pool().await?;
+        let pool = self.get_pool()?;
         sqlx::query("SELECT 1").execute(&pool).await?;
         Ok(())
     }
 
     /// Connections currently open in the pool, idle or in use (`0` without a pool). With
     /// `min_connections` set, never below it once the pool has warmed up, even after a pause.
+    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     pub async fn pool_size(&self) -> u32 {
-        self.inner
-            .pool
-            .lock()
-            .await
-            .as_ref()
-            .map_or(0, PgPool::size)
+        self.inner.pool.get().map_or(0, PgPool::size)
     }
 
-    async fn get_pool(&self) -> Result<PgPool, DbError> {
-        let mut guard = self.inner.pool.lock().await;
-        if let Some(pool) = &*guard {
+    /// The pool, read without any lock. Only when the URL could not even be parsed at startup is
+    /// a lazy pool built here: no connection is attempted, so no request waits on another.
+    fn get_pool(&self) -> Result<PgPool, DbError> {
+        if let Some(pool) = self.inner.pool.get() {
             return Ok(pool.clone());
         }
-
-        // Connexion paresseuse si le pool est vide
         let pool = self
             .inner
             .pool_config
             .pool_options()
-            .connect(&self.inner.database_url)
-            .await
+            .connect_lazy(&self.inner.database_url)
             .map_err(|_| DbError::Sqlx(sqlx::Error::PoolClosed))?;
-
-        *guard = Some(pool.clone());
-        drop(guard);
-        Ok(pool)
+        Ok(self.inner.pool.get_or_init(|| pool).clone())
     }
 
     /// Exécute une requête d'écriture (`INSERT`, `UPDATE`, `DELETE`) sans lire de résultat.
@@ -349,7 +355,7 @@ impl Database {
     /// Renvoie une [`DbError`] si la connexion au pool échoue, si un paramètre ne peut pas être
     /// lié ou si Postgres rejette la requête.
     pub async fn execute<Q: ApiRequestDto>(&self, query: &Q) -> Result<(), DbError> {
-        let pool = self.get_pool().await?;
+        let pool = self.get_pool()?;
         execute_on(&pool, query).await
     }
 
@@ -364,7 +370,7 @@ impl Database {
     where
         T: DeserializeOwned,
     {
-        let pool = self.get_pool().await?;
+        let pool = self.get_pool()?;
         fetch_one_on(&pool, query).await
     }
 
@@ -379,7 +385,7 @@ impl Database {
     where
         T: DeserializeOwned,
     {
-        let pool = self.get_pool().await?;
+        let pool = self.get_pool()?;
         fetch_all_on(&pool, query).await
     }
 
@@ -395,7 +401,7 @@ impl Database {
         Q: ApiRequestDto,
         T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send + Unpin,
     {
-        let pool = self.get_pool().await?;
+        let pool = self.get_pool()?;
         fetch_scalar_on(&pool, query).await
     }
 
@@ -406,7 +412,7 @@ impl Database {
     ///
     /// Returns a [`DbError`] if no connection can be obtained or `BEGIN` fails.
     pub async fn begin(&self) -> Result<DbTransaction, DbError> {
-        let pool = self.get_pool().await?;
+        let pool = self.get_pool()?;
         Ok(DbTransaction {
             tx: pool.begin().await?,
         })

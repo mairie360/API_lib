@@ -10,7 +10,9 @@
 //! renders them as HTML; escaping is the job of the front that displays the value. Do not add a
 //! markup filter to make a ZAP alert go away: tune the rule in `.zap/rules.tsv` instead.
 mod checks;
-pub use checks::{check_description, check_label, check_opaque, check_optional};
+pub use checks::{
+    check_description, check_label, check_length, check_no_control, check_opaque, check_optional,
+};
 mod extractors;
 pub use extractors::{ValidatedJson, ValidatedQuery};
 mod validate;

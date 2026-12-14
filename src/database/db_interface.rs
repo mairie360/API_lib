@@ -149,6 +149,19 @@ pub fn id_from_sql(id: i32) -> u64 {
     u64::try_from(id).unwrap_or_default()
 }
 
+/// API id (`u64`) as an `INT8` parameter, saturated at `i64::MAX` like [`id_to_sql`] (MAIR-1245,
+/// moved from the APIs).
+#[must_use]
+pub fn id_to_sql_i64(id: u64) -> i64 {
+    i64::try_from(id).unwrap_or(i64::MAX)
+}
+
+/// An `INT8` id read from Postgres as an API id; a negative value gives `0`.
+#[must_use]
+pub fn id_from_sql_i64(id: i64) -> u64 {
+    u64::try_from(id).unwrap_or_default()
+}
+
 // Le trait que l'API va implémenter sur ses DTOs
 pub trait ApiRequestDto: DeserializeOwned {
     fn query_sql(&self) -> &'static str;

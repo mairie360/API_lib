@@ -36,7 +36,7 @@ mod tests {
     fn ping_selects_one_without_parameter_nor_cache() {
         let view = PingQueryView;
         assert_eq!(view.query_sql(), "SELECT 1");
-        assert!(view.query_params().is_empty());
+        assert_eq!(view.query_params().len(), 0);
         assert_eq!(view.cache_key(), None);
         assert_eq!(view.to_string(), "PingQueryView");
     }

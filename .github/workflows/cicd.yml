@@ -15,12 +15,15 @@ permissions:
 jobs:
   CICD:
     # `publish_release` (main only) bumps the version, tags and creates the GitHub release; a
-    # reusable workflow cannot exceed its caller job's scopes.
+    # reusable workflow cannot exceed its caller job's scopes. `packages: read` is the read-only
+    # default the reusable workflow declares for its other jobs since v5.21.0: without it here,
+    # the run fails at startup.
     permissions:
       contents: write
-    uses: mairie360/CICD/.github/workflows/back-lib-cicd.yml@a46b68fd0137fca1c430ca74a6eda8c457072179 # v5.18.1
+      packages: read
+    uses: mairie360/CICD/.github/workflows/back-lib-cicd.yml@4fbbaee0b8835acfe681090cca92bce7c131aa86 # v5.21.0
     with:
-      cicd_version: "a46b68fd0137fca1c430ca74a6eda8c457072179" # v5.18.1
+      cicd_version: "4fbbaee0b8835acfe681090cca92bce7c131aa86" # v5.21.0
     # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit -- the called workflow is our own centralized CICD
     # The publication secrets are only handed over on `main` (empty elsewhere: the release job
     # never runs there); RELEASE_APP_* also live in the `Release` environment (main only).

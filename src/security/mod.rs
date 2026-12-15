@@ -16,3 +16,5 @@ pub use rate_limit::{
 };
 mod right_middleware;
 pub use right_middleware::{access_guard_middleware, AccessCheckConfig};
+mod client_ip;
+pub use client_ip::{client_ip, parse_trusted_proxies, resolve_client_ip};

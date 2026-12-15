@@ -71,7 +71,6 @@ feature-depth = 1
 # output a note when they are encountered.
 ignore = [
     { id = "RUSTSEC-2026-0258", reason = "Waiting for an actix-web update that moves to h2 0.4" },
-    { id = "RUSTSEC-2026-0440", reason = "astral-tokio-tar is unmaintained since 2026-11-03 (no fixed release, no known vulnerability). Only testcontainers 0.28 pulls it, behind the optional `test-utils` feature that the APIs enable in [dev-dependencies]: it builds and unpacks Docker contexts in tests, never in a deployed binary. Drop once testcontainers moves to another tar crate (MAIR-262)" },
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained (no fixed release, no known vulnerability). it is a direct dependency of this crate and sqlx-postgres 0.9 depends on it for its date types. Drop once chrono gets a maintained release, or once neither this crate nor sqlx depends on it" },
     { id = "RUSTSEC-2026-0594", reason = "cookie 0.16 is pinned by actix-web 4 (fix only in cookie >= 0.18.3). Only PrivateJar::add is affected, behind cookie's `private` feature (actix-web `secure-cookies`), which is not enabled: the function is not compiled, and the APIs neither fork nor set private cookies. Same entry as .cargo/audit.toml; drop once actix-web moves to cookie >= 0.18.3" },
 ]
@@ -114,6 +113,9 @@ exceptions = [
     # zstd-sys 2.1.3 (zstd 1.5.7, via actix-http compression) declares "BSD-3-Clause AND BSD-2-Clause":
     # BSD-2-Clause is as permissive as BSD-3-Clause, allowed for this crate only (MAIR-1173).
     { allow = ["BSD-2-Clause"], crate = "zstd-sys" },
+    # winx (Windows-only, via testcontainers 0.29 -> cap-std, test-utils feature only) is licensed
+    # "Apache-2.0 WITH LLVM-exception" alone: Apache-2.0 plus an exception that only waives conditions.
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "winx" },
 ]
 
 # Some crates don't have (easily) machine readable licensing information,

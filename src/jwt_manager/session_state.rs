@@ -19,6 +19,15 @@ pub const SESSION_STATE_KEY_PREFIX: &str = "session:";
 
 /// Longest time to live of a `session:<sid>` key (15 minutes).
 pub const MAX_SESSION_STATE_TTL_SECONDS: u64 = 15 * 60;
+/// Upper bound of an `active` state written after a database check ([`cache_active_session`]).
+///
+/// Such a state accepts every token of the session without a database query, so a revocation whose
+/// Redis write failed is only missed for this long (MAIR-1292).
+pub const MAX_CHECKED_STATE_TTL_SECONDS: u64 = 60;
+/// Attempts of [`publish_revoked_sessions`] per session before it gives up.
+pub const REVOCATION_PUBLISH_ATTEMPTS: u32 = 3;
+/// Pause before the second attempt, doubled before each next one.
+const REVOCATION_RETRY_DELAY: Duration = Duration::from_millis(100);
 
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -189,13 +198,104 @@ pub async fn cache_active_session(
     };
     let value = serde_json::to_string(&state).map_err(|e| RedisError::Value(e.to_string()))?;
     redis
-        .set_ex_nx_shared(&session_state_key(session_id), value, ttl(ttl_seconds))
+        .set_ex_nx_shared(
+            &session_state_key(session_id),
+            value,
+            ttl(ttl_seconds).min(MAX_CHECKED_STATE_TTL_SECONDS),
+        )
         .await
+}
+
+/// Runs `attempt` up to `attempts` times (at least once), pausing [`REVOCATION_RETRY_DELAY`] and
+/// then twice as long before each next try. Returns the last error.
+async fn with_retries<F, Fut>(attempts: u32, mut attempt: F) -> Result<(), RedisError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<(), RedisError>>,
+{
+    let mut delay = REVOCATION_RETRY_DELAY;
+    let mut tries = 1;
+    loop {
+        match attempt().await {
+            Ok(()) => return Ok(()),
+            Err(e) if tries >= attempts.max(1) => return Err(e),
+            Err(e) => {
+                tracing::warn!(error = %e, attempt = tries, "Revocation publish failed, retrying");
+                tokio::time::sleep(delay).await;
+                delay *= 2;
+                tries += 1;
+            }
+        }
+    }
+}
+
+/// Publishes the revocation of every session of `session_ids` for `ttl_seconds` (MAIR-1292).
+///
+/// Each one goes through [`mark_session_revoked`] (user id 0: a revoked state is refused before its
+/// owner is read), retried [`REVOCATION_PUBLISH_ATTEMPTS`] times.
+///
+/// Call it after the revocation is committed in Postgres. Returns whether every session was
+/// published; a session still failing after the retries is logged as `[CRITICAL]`: its tokens stay
+/// accepted until the `active` state cached in Redis expires (the JWT lifetime for a state written at
+/// sign-in or refresh, [`MAX_CHECKED_STATE_TTL_SECONDS`] for one written after a database check).
+pub async fn publish_revoked_sessions<S: AsRef<str> + Sync>(
+    redis: &Redis,
+    session_ids: &[S],
+    ttl_seconds: u64,
+) -> bool {
+    let mut all_written = true;
+    for session_id in session_ids {
+        let session_id = session_id.as_ref();
+        let published = with_retries(REVOCATION_PUBLISH_ATTEMPTS, || {
+            mark_session_revoked(redis, session_id, 0, ttl_seconds)
+        })
+        .await;
+        if let Err(e) = published {
+            tracing::error!(
+                error = %e,
+                session_id,
+                "[CRITICAL] Could not publish a revoked session to Redis: its tokens stay accepted until the cached state expires."
+            );
+            all_written = false;
+        }
+    }
+    all_written
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    #[tokio::test]
+    async fn mair_1292_a_failed_revocation_write_is_retried_until_it_succeeds() {
+        let calls = AtomicU32::new(0);
+        let result = with_retries(3, || {
+            let call = calls.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if call == 0 {
+                    Err(RedisError::Pool("first write refused".to_string()))
+                } else {
+                    Ok(())
+                }
+            }
+        })
+        .await;
+        assert!(result.is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn mair_1292_a_revocation_write_gives_up_after_the_last_attempt() {
+        let calls = AtomicU32::new(0);
+        let result = with_retries(3, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            async { Err(RedisError::Pool("down".to_string())) }
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
 
     #[test]
     fn the_hash_of_the_active_token_accepts_it_and_refuses_another() {

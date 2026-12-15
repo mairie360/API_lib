@@ -66,7 +66,7 @@ pub const ACL_TEST_PASSWORD: &str = "acl-test-password";
 /// `revoked:*`). Keep in sync with `charts/mairie360-stack/charts/redis`.
 #[must_use]
 pub fn chart_acl_lines() -> Vec<String> {
-    let commands = "+get +set +del +exists +expire";
+    let commands = "+get +set +del +exists +expire +incr +ttl";
     vec![
         "default off resetkeys resetchannels -@all".to_string(),
         format!("admin on >{ACL_TEST_PASSWORD} ~* &* allcommands"),

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::redis::error::RedisError;
+pub use crate::redis::window_count::WindowCount;
 use deadpool_redis::{Config, Connection, Pool, PoolError, Runtime};
 use redis::{AsyncCommands, FromRedisValue, ToSingleRedisArg};
 use tokio::sync::Mutex;
@@ -32,8 +33,8 @@ pub enum RedisParam {
 /// The only unprefixed keys are the shared JWT revocation list (`revoked:<sid>`), reachable only
 /// through [`crate::jwt_manager::revoke_session`] / [`crate::jwt_manager::is_session_revoked`].
 ///
-/// Commands used: `GET`, `SET` (with `EX` / `NX` options), `DEL`, `EXISTS`, `EXPIRE`, the ones
-/// the chart's `aclCommands` grant. `SETEX` is **not** granted and must not be used.
+/// Commands used: `GET`, `SET` (with `EX` / `NX` options), `DEL`, `EXISTS`, `EXPIRE`, plus
+/// `INCR` and `TTL` for [`Self::incr_window`], the ones the chart's `aclCommands` grant. `SETEX` is **not** granted and must not be used.
 ///
 /// # Every key expires (MAIR-499)
 ///
@@ -392,6 +393,57 @@ impl Redis {
     /// when Redis rejects the command.
     pub async fn secure_delete(&self, key: &str) -> Result<(), RedisError> {
         self.raw_delete(&self.full_key(key)).await
+    }
+
+    /// Counts one hit on the fixed window `key` and returns the hits counted so far in that window
+    /// with the seconds left before it closes ([`WindowCount`]).
+    ///
+    /// The window is created with its time to live (`SET key 0 EX seconds NX`), then counted with
+    /// `INCR`, which Redis runs atomically: concurrent callers (other requests, other replicas)
+    /// each get a distinct count, so a budget can never be overspent by racing requests, unlike a
+    /// read-modify-write. `INCR` keeps the time to live; if the window expired between the two
+    /// commands, `INCR` recreated it without one and the window gets `seconds` again, so the key
+    /// still expires (MAIR-499).
+    ///
+    /// Needs `INCR` and `TTL` in the chart's `aclCommands` on top of the commands listed on
+    /// [`Redis`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `RedisError::Value` when `seconds` is 0, `RedisError::Pool` when no connection can
+    /// be obtained and `RedisError::Driver` when Redis rejects a command.
+    pub async fn incr_window(&self, key: &str, seconds: u64) -> Result<WindowCount, RedisError> {
+        let full_key = self.full_key(key);
+        self.raw_set_ex(&full_key, 0_i64, seconds, true).await?;
+        let mut conn = self.connection().await?;
+        let count: i64 = redis::cmd("INCR")
+            .arg(&full_key)
+            .query_async(&mut conn)
+            .await
+            .map_err(|e| RedisError::Driver(e.to_string()))?;
+        let ttl: i64 = redis::cmd("TTL")
+            .arg(&full_key)
+            .query_async(&mut conn)
+            .await
+            .map_err(|e| RedisError::Driver(e.to_string()))?;
+        let remaining = match ttl {
+            // The window is live; under a second left reads 0, which must not move its deadline.
+            0.. => u64::try_from(ttl).unwrap_or(seconds).max(1),
+            // Recreated by `INCR` after the window expired, without a time to live: repaired on
+            // the connection already held, so a full pool cannot make this wait for a second one.
+            -1 => {
+                conn.expire::<_, ()>(&full_key, i64::try_from(seconds).unwrap_or(i64::MAX))
+                    .await
+                    .map_err(|e| RedisError::Driver(e.to_string()))?;
+                seconds
+            }
+            // The window closed between `INCR` and `TTL`: the next hit starts a new one.
+            _ => 1,
+        };
+        Ok(WindowCount {
+            count: u64::try_from(count).unwrap_or(0),
+            remaining_seconds: remaining,
+        })
     }
 
     /// Sets the time to live of `key`; a missing key is left alone (`EXPIRE` is a no-op on it).

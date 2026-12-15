@@ -16,7 +16,7 @@ jobs:
   gdpr:
     uses: mairie360/CICD/.github/workflows/gdpr-pr-cicd.yml@c771ec8ef556863e70b4de40ef2fd5392927e3b6 # v6.1.2
     with:
-      cicd_version: "4fbbaee0b8835acfe681090cca92bce7c131aa86" # v5.21.0
+      cicd_version: "c771ec8ef556863e70b4de40ef2fd5392927e3b6" # v6.1.2
     # Only the secrets of the (optional, never blocking) AI review, not every secret of the repo.
     secrets:
       ANTHROPIC_REVIEW_API_KEY: ${{ secrets.ANTHROPIC_REVIEW_API_KEY }}

@@ -2271,7 +2271,7 @@ dependencies = [
 
 [[package]]
 name = "mairie360_api_lib"
-version = "7.2.3"
+version = "7.2.4"
 dependencies = [
  "actix-web",
  "anyhow",

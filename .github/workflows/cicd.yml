@@ -1,18 +1,32 @@
 name: API-Lib-CI/CD
 
+# Pull requests run lint, build and tests; only a push to `main` (which releases) runs on push,
+# so a branch push never starts the pipeline with the publication secrets.
 on:
   push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
+
+# Read-only token by default; the write scope goes to the calling job only.
+permissions:
+  contents: read
 
 jobs:
   CICD:
-    uses: mairie360/CICD/.github/workflows/back-lib-cicd.yml@v5.14.3
+    # `publish_release` (main only) bumps the version, tags and creates the GitHub release; a
+    # reusable workflow cannot exceed its caller job's scopes.
+    permissions:
+      contents: write
+    uses: mairie360/CICD/.github/workflows/back-lib-cicd.yml@47e0b633376c0f7f0e9e6a4fdff8af90ec02e8e6 # v5.14.3
     with:
-      cicd_version: v5.14.3
+      cicd_version: "47e0b633376c0f7f0e9e6a4fdff8af90ec02e8e6" # v5.14.3
     # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit -- the called workflow is our own centralized CICD
+    # The publication secrets are only handed over on `main` (empty elsewhere: the release job
+    # never runs there); RELEASE_APP_* also live in the `Release` environment (main only).
     secrets:
-      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      CARGO_REGISTRY_TOKEN: ${{ github.ref == 'refs/heads/main' && secrets.CARGO_REGISTRY_TOKEN || '' }}
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
       N8N_WEBHOOK_SECRET: ${{ secrets.N8N_WEBHOOK_SECRET }}
-      RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
-      RELEASE_APP_PK: ${{ secrets.RELEASE_APP_PK }}
+      RELEASE_APP_ID: ${{ github.ref == 'refs/heads/main' && secrets.RELEASE_APP_ID || '' }}
+      RELEASE_APP_PK: ${{ github.ref == 'refs/heads/main' && secrets.RELEASE_APP_PK || '' }}

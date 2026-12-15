@@ -21,6 +21,20 @@ fn setup() {
     std::sync::LazyLock::force(&INIT);
 }
 
+/// A session token for `user_id` signed like `generate_jwt`, whose `exp` is an hour ago.
+fn expired_token(user_id: &str, role: &str) -> String {
+    use mairie360_api_lib::jwt_manager::{
+        session_signing_key, Claims, SESSION_JWT_AUDIENCE, SESSION_JWT_ISSUER,
+    };
+    let key = session_signing_key().unwrap().unwrap();
+    let an_hour_ago = usize::try_from(chrono::Utc::now().timestamp() - 3600).unwrap();
+    let claims = Claims::new(user_id, role, an_hour_ago)
+        .with_issuer_and_audience(SESSION_JWT_ISSUER, SESSION_JWT_AUDIENCE);
+    let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::EdDSA);
+    header.kid = Some(key.kid().to_string());
+    jsonwebtoken::encode(&header, &claims, key.encoding_key()).unwrap()
+}
+
 #[cfg(test)]
 mod auth_middleware {
 
@@ -160,10 +174,9 @@ mod auth_middleware {
         let app_state = web::Data::new(AppState::new(String::new(), url.clone()).await);
 
         setup();
-        env::set_var("JWT_TIMEOUT", "0");
-        let token = generate_jwt("2", "test_role").unwrap();
-
-        std::thread::sleep(std::time::Duration::from_secs(2));
+        // Signed already expired, instead of setting `JWT_TIMEOUT` to 0: the variable is shared by
+        // every test of this binary, and the tests running meanwhile got expired tokens (401).
+        let token = expired_token("2", "test_role");
 
         let app = test::init_service(
             App::new()

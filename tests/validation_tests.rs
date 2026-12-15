@@ -71,6 +71,20 @@ async fn validated_json_answers_400_on_a_malformed_body() {
 }
 
 #[actix_web::test]
+async fn validated_json_answers_400_when_the_body_is_not_json() {
+    // actix-web 4.22 answers 415 here; the APIs document 400.
+    for request in [
+        actix_test::TestRequest::post().uri("/json"),
+        actix_test::TestRequest::post()
+            .uri("/json")
+            .insert_header(("content-type", "text/plain"))
+            .set_payload("name"),
+    ] {
+        assert_eq!(call(request).await.0, StatusCode::BAD_REQUEST);
+    }
+}
+
+#[actix_web::test]
 async fn validated_query_passes_a_valid_query_through() {
     let request = actix_test::TestRequest::get().uri("/query?name=a%3Cb");
     assert_eq!(call(request).await, (StatusCode::OK, "a<b".to_owned()));

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::redis::error::RedisError;
+pub use crate::redis::window_count::WindowCount;
 use deadpool_redis::{Config, Connection, Pool, PoolError, Runtime};
 use redis::{AsyncCommands, FromRedisValue, ToSingleRedisArg};
 use tokio::sync::Mutex;
@@ -47,15 +48,6 @@ pub enum RedisParam {
 /// let _ = redis.set("key", "value");
 /// # }
 /// ```
-/// Hits counted in a fixed window by [`Redis::incr_window`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WindowCount {
-    /// Hits counted in the window, this one included (1 for the first hit).
-    pub count: u64,
-    /// Seconds before the window closes and the count starts again (at least 1).
-    pub remaining_seconds: u64,
-}
-
 #[derive(Clone)]
 pub struct Redis {
     inner: Arc<RedisInner>,
@@ -434,12 +426,19 @@ impl Redis {
             .query_async(&mut conn)
             .await
             .map_err(|e| RedisError::Driver(e.to_string()))?;
-        let remaining = if ttl > 0 {
-            u64::try_from(ttl).unwrap_or(seconds)
-        } else {
-            // -1: recreated by `INCR` after the window expired, without a time to live.
-            self.raw_expire(&full_key, seconds).await?;
-            seconds
+        let remaining = match ttl {
+            // The window is live; under a second left reads 0, which must not move its deadline.
+            0.. => u64::try_from(ttl).unwrap_or(seconds).max(1),
+            // Recreated by `INCR` after the window expired, without a time to live: repaired on
+            // the connection already held, so a full pool cannot make this wait for a second one.
+            -1 => {
+                conn.expire::<_, ()>(&full_key, i64::try_from(seconds).unwrap_or(i64::MAX))
+                    .await
+                    .map_err(|e| RedisError::Driver(e.to_string()))?;
+                seconds
+            }
+            // The window closed between `INCR` and `TTL`: the next hit starts a new one.
+            _ => 1,
         };
         Ok(WindowCount {
             count: u64::try_from(count).unwrap_or(0),

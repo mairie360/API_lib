@@ -11,10 +11,13 @@ async fn mair_1290_concurrent_hits_each_get_a_distinct_count_under_the_acl() {
     let (_node, config) = start_acl_redis_container().await;
     let core = Redis::with_key_prefix(&config.url_as("core-api"), Some("core-api"));
 
-    let hits = (0..20).map(|_| {
-        let core = core.clone();
-        tokio::spawn(async move { core.incr_window("attempts/token", 60).await.unwrap() })
-    });
+    // Every task is spawned before the first await, so the twenty hits really race.
+    let hits: Vec<_> = (0..20)
+        .map(|_| {
+            let core = core.clone();
+            tokio::spawn(async move { core.incr_window("attempts/token", 60).await.unwrap() })
+        })
+        .collect();
     let mut counts = BTreeSet::new();
     for hit in hits {
         let window = hit.await.unwrap();

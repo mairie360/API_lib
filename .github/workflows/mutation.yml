@@ -1,0 +1,31 @@
+name: Mutation testing
+
+# Weekly mutation run (Thursday, 03:00 UTC) and on demand. It gates nothing: `test-audit` reads
+# the `mutation-summary` artifact of the latest run.
+on:
+  schedule:
+    - cron: "0 3 * * 4"
+  workflow_dispatch:
+    inputs:
+      mutants_args:
+        description: "Extra cargo mutants arguments (e.g. --file 'src/jwt_manager/**' for a quick try)"
+        required: false
+        default: ""
+        type: string
+  # TEMPORARY-TRIGGER (removed before merge): runs the workflow from this branch.
+  push:
+    branches: [mair-1474-mutation-testing]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  mutation:
+    uses: mairie360/CICD/.github/workflows/mutation_cicd.yml@mair-1474-mutation-testing
+    with:
+      cicd_version: mair-1474-mutation-testing
+      stack: rust
+      shards: 4
+      rust_tu_args: "--lib"
+      rust_mutants_args: ${{ inputs.mutants_args || '--file src/jwt_manager/**' }}

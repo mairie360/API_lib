@@ -248,13 +248,20 @@ pub fn shared_session_public_keys() -> Result<Arc<[SessionPublicKey]>, SessionKe
             return parsed.keys.clone();
         }
     }
-    let keys = parse_public_key_env(pem.as_deref());
-    *PUBLIC_KEYS_CACHE
+    // Miss: parse under the write lock, after checking again, so that requests missing together
+    // parse an unchanged value once.
+    let mut cache = PUBLIC_KEYS_CACHE
         .write()
-        .unwrap_or_else(PoisonError::into_inner) = Some(ParsedPublicKeys {
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some(parsed) = cache.as_ref().filter(|parsed| parsed.pem == pem) {
+        return parsed.keys.clone();
+    }
+    let keys = parse_public_key_env(pem.as_deref());
+    *cache = Some(ParsedPublicKeys {
         pem,
         keys: keys.clone(),
     });
+    drop(cache);
     keys
 }
 

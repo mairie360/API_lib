@@ -17,6 +17,12 @@ const RELEASE_APP: &[&str] = &["RELEASE_APP_ID", "RELEASE_APP_PK"];
 const DRY_RUN_REVIEW: &str =
     "${{ needs.check.outputs.ai == 'true' && secrets.ANTHROPIC_REVIEW_API_KEY || '' }}";
 const CICD_WORKFLOWS: &str = "mairie360/CICD/.github/workflows/";
+/// MAIR-1302: publication secrets handed over on `main` only (an empty value on any other ref).
+const PUBLICATION: &[&str] = &["CARGO_REGISTRY_TOKEN", "RELEASE_APP_ID", "RELEASE_APP_PK"];
+
+fn main_only(key: &str) -> String {
+    format!("${{{{ github.ref == 'refs/heads/main' && secrets.{key} || '' }}}}")
+}
 
 /// Secrets each mairie360/CICD reusable workflow reads, by called workflow (`[dry-run]`: nightly gates).
 fn expected(callee: &str) -> Option<Vec<&'static str>> {
@@ -287,6 +293,8 @@ fn mair_681_each_secret_handed_over_is_a_direct_read_of_the_same_name() {
             let wanted =
                 if callee == "promote-prod.yml [dry-run]" && key == "ANTHROPIC_REVIEW_API_KEY" {
                     DRY_RUN_REVIEW.to_string()
+                } else if callee == "back-lib-cicd.yml" && PUBLICATION.contains(&key.as_str()) {
+                    main_only(key)
                 } else {
                     format!("${{{{ secrets.{key} }}}}")
                 };

@@ -18,3 +18,6 @@ pub use is_admin::IsAdminQueryView;
 
 mod session_state;
 pub use session_state::{SessionStateQueryResultView, SessionStateQueryView};
+
+mod ping;
+pub use ping::PingQueryView;

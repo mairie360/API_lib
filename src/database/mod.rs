@@ -1,3 +1,4 @@
+pub mod db_failure;
 pub mod db_interface;
 pub mod error;
 mod pg_url;

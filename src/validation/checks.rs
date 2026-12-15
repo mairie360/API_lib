@@ -1,6 +1,11 @@
 use super::ValidationError;
 
-fn check_length(field: &str, value: &str, max: usize) -> Result<(), ValidationError> {
+/// At most `max` characters (counted as Unicode scalar values, like a Postgres `VARCHAR(max)`).
+///
+/// # Errors
+///
+/// Returns a [`ValidationError`] naming `field` when `value` is longer.
+pub fn check_length(field: &str, value: &str, max: usize) -> Result<(), ValidationError> {
     if value.chars().count() > max {
         return Err(ValidationError::new(
             field,
@@ -10,7 +15,12 @@ fn check_length(field: &str, value: &str, max: usize) -> Result<(), ValidationEr
     Ok(())
 }
 
-fn check_no_control(field: &str, value: &str) -> Result<(), ValidationError> {
+/// No control character (Postgres refuses NUL bytes; line breaks are refused too).
+///
+/// # Errors
+///
+/// Returns a [`ValidationError`] naming `field` when `value` holds one.
+pub fn check_no_control(field: &str, value: &str) -> Result<(), ValidationError> {
     if value.chars().any(char::is_control) {
         return Err(ValidationError::new(
             field,

@@ -1,5 +1,8 @@
 pub mod error;
 
+mod argon2_permit;
+pub use argon2_permit::{available_argon2_permits, MAX_CONCURRENT_ARGON2};
+
 mod hash_password;
 pub use hash_password::hash_password;
 

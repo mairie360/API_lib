@@ -23,7 +23,7 @@ jobs:
       packages: read
     uses: mairie360/CICD/.github/workflows/back-lib-cicd.yml@26a530ec00c1c746f7781a23689e9a6c5588a310 # v6.2.0
     with:
-      cicd_version: "2a20afbe788765dd0cbe56dd46cf33f81ba74f53" # v6.2.0
+      cicd_version: "26a530ec00c1c746f7781a23689e9a6c5588a310" # v6.2.0
     # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit -- the called workflow is our own centralized CICD
     # The publication secrets are only handed over on `main` (empty elsewhere: the release job
     # never runs there); RELEASE_APP_* also live in the `Release` environment (main only).

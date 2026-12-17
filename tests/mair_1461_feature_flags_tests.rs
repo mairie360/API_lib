@@ -5,9 +5,42 @@ use actix_web::{
     test as actix_test, web, App, HttpResponse,
 };
 use mairie360_api_lib::features::{
-    feature_gate, FeatureFlags, FEATURE_DISABLED_BODY, FEATURE_FLAGS_ENV,
+    feature_gate, FeatureFlags, FeatureGate, FEATURE_DISABLED_BODY, FEATURE_FLAGS_ENV,
 };
 use serial_test::serial;
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+
+/// Log lines written through `tracing` while the returned guard lives (this thread only).
+#[derive(Clone, Default)]
+struct Logs(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Logs {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(data);
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Logs {
+    fn capture() -> (Self, tracing::subscriber::DefaultGuard) {
+        let logs = Self::default();
+        let writer = logs.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        (logs, tracing::subscriber::set_default(subscriber))
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
 
 // --- Parsing -------------------------------------------------------------------------------
 
@@ -59,6 +92,37 @@ fn invalid_entries_are_ignored_and_the_others_kept() {
     assert!(!flags.enables_all());
     assert!(!flags.is_enabled("mair-1461"));
     assert!(!flags.is_enabled("Reports"));
+}
+
+#[test]
+fn an_invalid_entry_is_logged_by_position_and_length_only() {
+    let (logs, _guard) = Logs::capture();
+    let flags = FeatureFlags::parse("reports, Secret_Value ,mair-1461");
+    assert_eq!(flags.enabled_names(), vec!["reports"]);
+    let text = logs.text();
+    assert!(text.contains("WARN"), "{text}");
+    assert!(text.contains("invalid feature flag name ignored"), "{text}");
+    assert!(text.contains("variable=\"FEATURE_FLAGS\""), "{text}");
+    assert!(text.contains("position=1 length=12"), "{text}");
+    assert!(text.contains("position=2 length=9"), "{text}");
+    assert!(!text.contains("Secret_Value"), "{text}");
+    assert!(!text.contains("mair-1461"), "{text}");
+}
+
+#[test]
+fn a_valid_list_logs_nothing() {
+    let (logs, _guard) = Logs::capture();
+    let _ = FeatureFlags::parse("reports, project-budget");
+    let _ = FeatureFlags::parse("*");
+    assert_eq!(logs.text(), "");
+}
+
+#[test]
+fn a_gate_knows_its_flag() {
+    let gate = feature_gate("monthly-reports");
+    assert_eq!(gate.name(), "monthly-reports");
+    assert_eq!(FeatureGate::new("reports").name(), "reports");
+    assert!(format!("{gate:?}").contains("monthly-reports"));
 }
 
 // --- Environment ---------------------------------------------------------------------------
@@ -201,9 +265,19 @@ async fn a_route_without_a_flag_is_unchanged() {
 
 #[actix_web::test]
 async fn without_feature_flags_in_app_data_the_feature_is_disabled() {
+    let (logs, _guard) = Logs::capture();
     let app = app!();
     assert_disabled(&status_and_body!(&app, "/reports/monthly"));
     assert_disabled(&status_and_body!(&app, "/budget"));
+    // The wiring mistake is logged, with the flag it hid.
+    let text = logs.text();
+    assert!(text.contains("ERROR"), "{text}");
+    assert!(
+        text.contains("feature_gate without FeatureFlags in app data"),
+        "{text}"
+    );
+    assert!(text.contains("flag=\"reports\""), "{text}");
+    assert!(text.contains("flag=\"project-budget\""), "{text}");
 }
 
 #[actix_web::test]

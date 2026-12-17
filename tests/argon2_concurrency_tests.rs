@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mairie360_api_lib::password::{
-    available_argon2_permits, hash_password_async, verify_password_async, MAX_CONCURRENT_ARGON2,
+    available_argon2_permits, hash_password_async, pooled_argon2_buffers, verify_password_async,
+    MAX_CONCURRENT_ARGON2,
 };
 
 #[actix_web::test]
@@ -49,4 +50,10 @@ async fn a_burst_of_hashes_holds_at_most_the_bound_at_once() {
     // The work went through the slots (all of them were taken) and never beyond them.
     assert_eq!(peak.load(Ordering::SeqCst), MAX_CONCURRENT_ARGON2);
     assert_eq!(available_argon2_permits(), MAX_CONCURRENT_ARGON2);
+    // Their memory is kept for the next operations, never more buffers than the slots.
+    let pooled = pooled_argon2_buffers();
+    assert!(
+        (1..=MAX_CONCURRENT_ARGON2).contains(&pooled),
+        "{pooled} buffers kept, expected 1 to {MAX_CONCURRENT_ARGON2}"
+    );
 }

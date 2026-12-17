@@ -34,6 +34,28 @@ Ajoutez cette dépendance dans votre `Cargo.toml` :
 mairie360-api-lib = "0.1.0"
 ```
 
+## Feature flags (`features`, MAIR-1461)
+
+A feature ships in the image without being switched on: `FEATURE_FLAGS` is read once at startup
+(comma-separated lowercase kebab-case names, or `*` for every flag; unset or empty = every flag
+off), and the routes of a disabled feature answer `404`.
+
+```rust
+use mairie360_api_lib::features::{feature_gate, FeatureFlags};
+
+let flags = FeatureFlags::from_env();
+tracing::info!(feature_flags = %flags, "feature flags");
+let flags = web::Data::new(flags);
+HttpServer::new(move || {
+    App::new().app_data(flags.clone()).service(
+        web::scope("/api").wrap(JwtMiddleware).service(
+            // Inside the JWT scope: a disabled feature looks like an unknown route.
+            web::scope("/v1/reports").wrap(feature_gate("monthly-reports")).configure(reports::config),
+        ),
+    )
+})
+```
+
 ## Request logging without personal data (`request_log`, MAIR-290)
 
 A log describes a request by its type and context, never by the value it received.

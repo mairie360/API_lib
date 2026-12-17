@@ -2,6 +2,7 @@ pub mod database;
 pub mod email;
 pub mod env_manager;
 pub mod error;
+pub mod features;
 pub mod headers;
 pub mod jwt_manager;
 pub mod logging;

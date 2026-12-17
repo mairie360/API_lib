@@ -34,7 +34,7 @@ fn a_star_alone_enables_every_flag() {
         let flags = FeatureFlags::parse(value);
         assert!(flags.enables_all(), "{value:?}");
         assert!(flags.is_enabled("anything-at-all"));
-        assert!(flags.enabled_names().is_empty());
+        assert_eq!(flags.enabled_names(), Vec::<&str>::new());
         assert_eq!(flags.to_string(), "all");
     }
     assert_eq!(FeatureFlags::parse("*"), FeatureFlags::all());

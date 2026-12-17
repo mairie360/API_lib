@@ -42,12 +42,15 @@ off), and the routes of a disabled feature answer `404`.
 
 ```rust
 use mairie360_api_lib::features::{feature_gate, FeatureFlags};
+use mairie360_api_lib::{security::JwtMiddleware, state::AppState};
 
 let flags = FeatureFlags::from_env();
 tracing::info!(feature_flags = %flags, "feature flags");
 let flags = web::Data::new(flags);
+// JwtMiddleware reads the AppState of the app: register it next to the flags.
+let state = web::Data::new(AppState::from_env().await);
 HttpServer::new(move || {
-    App::new().app_data(flags.clone()).service(
+    App::new().app_data(state.clone()).app_data(flags.clone()).service(
         web::scope("/api").wrap(JwtMiddleware).service(
             // Inside the JWT scope: a disabled feature looks like an unknown route.
             web::scope("/v1/reports").wrap(feature_gate("monthly-reports")).configure(reports::config),

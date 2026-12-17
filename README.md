@@ -38,7 +38,8 @@ mairie360-api-lib = "0.1.0"
 
 A feature ships in the image without being switched on: `FEATURE_FLAGS` is read once at startup
 (comma-separated lowercase kebab-case names, or `*` for every flag; unset or empty = every flag
-off), and the routes of a disabled feature answer `404`.
+off), and the routes of a disabled feature answer exactly what an unknown path answers (an empty
+`404`).
 
 ```rust
 use mairie360_api_lib::features::{feature_gate, FeatureFlags};

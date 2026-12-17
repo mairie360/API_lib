@@ -2,23 +2,9 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
-use super::is_valid_flag_name;
+use super::enabled::Enabled;
+use super::{is_valid_flag_name, FEATURE_FLAGS_ENV};
 use crate::env_manager::get_env_var;
-
-/// Environment variable listing the enabled feature flags, read once at startup.
-///
-/// A comma-separated list of flag names (each entry trimmed, empty entries ignored), or exactly
-/// `*` for every flag. Unset or empty: every flag is off. Deploiment sets `*` in dev and staging
-/// and the validated list in prod; the local and test stacks set `*`.
-pub const FEATURE_FLAGS_ENV: &str = "FEATURE_FLAGS";
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Enabled {
-    /// `*`: every flag is on.
-    All,
-    /// The flags listed (possibly none).
-    Listed(Arc<BTreeSet<String>>),
-}
 
 /// The feature flags enabled on this instance (MAIR-1461).
 ///

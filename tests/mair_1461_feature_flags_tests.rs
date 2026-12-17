@@ -4,9 +4,7 @@ use actix_web::{
     http::{header::CONTENT_TYPE, StatusCode},
     test as actix_test, web, App, HttpResponse,
 };
-use mairie360_api_lib::features::{
-    feature_gate, FeatureFlags, FeatureGate, FEATURE_DISABLED_BODY, FEATURE_FLAGS_ENV,
-};
+use mairie360_api_lib::features::{feature_gate, FeatureFlags, FeatureGate, FEATURE_FLAGS_ENV};
 use serial_test::serial;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
@@ -205,10 +203,9 @@ macro_rules! status_and_body {
     }};
 }
 
+/// What actix answers for a path no route matches: `404`, no content type, no body.
 fn assert_disabled(answer: &(StatusCode, Option<String>, String)) {
-    assert_eq!(answer.0, StatusCode::NOT_FOUND);
-    assert_eq!(answer.1.as_deref(), Some("text/plain; charset=utf-8"));
-    assert_eq!(answer.2, FEATURE_DISABLED_BODY);
+    assert_eq!(answer, &(StatusCode::NOT_FOUND, None, String::new()));
 }
 
 #[actix_web::test]
@@ -223,9 +220,11 @@ async fn an_enabled_feature_answers() {
 }
 
 #[actix_web::test]
-async fn a_disabled_feature_answers_404_in_plain_text() {
+async fn a_disabled_feature_answers_like_an_unknown_path() {
     let app = app!(web::Data::new(FeatureFlags::parse("project-budget")));
-    assert_disabled(&status_and_body!(&app, "/reports/monthly"));
+    let hidden = status_and_body!(&app, "/reports/monthly");
+    assert_disabled(&hidden);
+    assert_eq!(hidden, status_and_body!(&app, "/no-such-route"));
     let (status, _, body) = status_and_body!(&app, "/budget");
     assert_eq!((status, body.as_str()), (StatusCode::OK, "feature"));
 }

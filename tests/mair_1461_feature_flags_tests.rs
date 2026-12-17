@@ -326,3 +326,74 @@ fn a_gate_on_an_invalid_name_is_refused() {
 fn a_gate_named_after_a_ticket_is_refused() {
     let _ = feature_gate("mair-1461");
 }
+
+/// Status of a request with `method` on `uri`.
+macro_rules! status_of {
+    ($app:expr, $method:expr, $uri:expr) => {{
+        let request = actix_test::TestRequest::default()
+            .method($method)
+            .uri($uri)
+            .to_request();
+        actix_test::call_service($app, request).await.status()
+    }};
+}
+
+#[actix_web::test]
+async fn a_wrong_method_on_a_disabled_feature_answers_like_an_unknown_path() {
+    use actix_web::http::Method;
+    // The supported registrations: method routes in a gated scope, and a gated resource holding
+    // method routes. The gate wraps the resource's own `405` fallback, so a wrong method answers
+    // like a path the app does not serve.
+    let hidden = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(FeatureFlags::none()))
+            .service(
+                web::scope("/reports")
+                    .wrap(feature_gate("reports"))
+                    .route("/monthly", web::get().to(feature)),
+            )
+            .service(
+                web::resource("/budget")
+                    .wrap(feature_gate("project-budget"))
+                    .route(web::get().to(feature)),
+            ),
+    )
+    .await;
+    let absent = actix_test::init_service(App::new()).await;
+    for uri in ["/reports/monthly", "/budget"] {
+        for method in [Method::GET, Method::POST, Method::DELETE] {
+            assert_eq!(
+                status_of!(&hidden, method.clone(), uri),
+                status_of!(&absent, method.clone(), uri),
+                "{method} {uri}"
+            );
+        }
+    }
+}
+
+#[actix_web::test]
+async fn a_method_guard_on_the_gated_resource_itself_is_seen_before_the_gate() {
+    use actix_web::{guard, http::Method};
+    // Documented limit of `feature_gate`: actix checks a guard of the resource before calling
+    // its middlewares, so a refused method answers 405 whatever the flag. Put the method on
+    // the routes (`.route(web::get().to(..))`), never as a guard of a gated resource.
+    let hidden = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(FeatureFlags::none()))
+            .service(
+                web::resource("/milestones")
+                    .guard(guard::Get())
+                    .wrap(feature_gate("milestones"))
+                    .to(feature),
+            ),
+    )
+    .await;
+    assert_eq!(
+        status_of!(&hidden, Method::GET, "/milestones"),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        status_of!(&hidden, Method::POST, "/milestones"),
+        StatusCode::METHOD_NOT_ALLOWED
+    );
+}

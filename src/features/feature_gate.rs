@@ -24,6 +24,13 @@ use super::FeatureGate;
 /// valid token, the same empty `404` with one) and reveals nothing more. Its rights checks
 /// (`access_guard_middleware`, `AdminUser`, …) only run once the feature is on.
 ///
+/// **Methods go on the routes.** Declare the method of a gated route on the route
+/// (`.route("/x", web::get().to(..))`, or `web::resource("/x").wrap(..).route(web::get().to(..))`):
+/// the gate then also wraps the `405` a wrong method would get, and the feature stays hidden.
+/// A guard on the gated resource itself (`web::resource("/x").guard(guard::Get())`) is checked
+/// by actix before any middleware, so a wrong method answers `405` whatever the flag and tells
+/// the caller the path exists.
+///
 /// # Panics
 ///
 /// When `name` is not a valid flag name ([`super::is_valid_flag_name`]): such a flag could never

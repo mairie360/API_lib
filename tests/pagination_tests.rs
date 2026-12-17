@@ -108,3 +108,48 @@ async fn params_are_read_from_the_query_string() {
     let status = actix_test::call_service(&app, req).await.status();
     assert_eq!(status, actix_web::http::StatusCode::BAD_REQUEST);
 }
+
+// MAIR-1445: a full last page (exactly `limit` rows) has nothing after it.
+#[test]
+fn the_exactly_full_last_page_has_no_more() {
+    let params = PageParams {
+        limit: Some(3),
+        offset: None,
+    };
+    let page = Page::from_overfetch(vec![1, 2, 3], &params);
+    assert!(!page.has_more);
+    assert_eq!(page.items, vec![1, 2, 3]);
+
+    let overfetched = Page::from_overfetch(vec![1, 2, 3, 4], &params);
+    assert!(overfetched.has_more);
+    assert_eq!(overfetched.items, vec![1, 2, 3]);
+}
+
+#[test]
+fn the_exactly_full_cursor_page_has_no_next_before() {
+    let params = CursorParams {
+        before: None,
+        limit: Some(3),
+    };
+    let page = CursorPage::from_overfetch(vec![30, 20, 10], &params, |r| *r);
+    assert_eq!(page.next_before, None);
+    assert_eq!(page.items, vec![30, 20, 10]);
+
+    let more = CursorPage::from_overfetch(vec![30, 20, 10, 5], &params, |r| *r);
+    assert_eq!(more.next_before, Some(10));
+}
+
+#[test]
+fn a_full_page_at_the_maximum_size_has_no_more() {
+    let rows: Vec<u32> = (0..MAX_PAGE_SIZE).collect();
+    let params = PageParams {
+        limit: Some(MAX_PAGE_SIZE),
+        offset: None,
+    };
+    let page = Page::from_overfetch(rows, &params);
+    assert!(!page.has_more);
+    assert_eq!(page.items.len(), MAX_PAGE_SIZE as usize);
+
+    let rows: Vec<u32> = (0..=MAX_PAGE_SIZE).collect();
+    assert!(Page::from_overfetch(rows, &params).has_more);
+}

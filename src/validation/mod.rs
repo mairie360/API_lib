@@ -12,6 +12,7 @@
 mod checks;
 pub use checks::{
     check_description, check_label, check_length, check_no_control, check_opaque, check_optional,
+    is_invisible_format,
 };
 mod extractors;
 pub use extractors::{ValidatedJson, ValidatedQuery};

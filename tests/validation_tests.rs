@@ -147,3 +147,75 @@ fn a_validation_error_is_a_400() {
     assert_eq!(error.status_code(), StatusCode::BAD_REQUEST);
     assert_eq!(error.to_string(), "Invalid `title`: must not be empty");
 }
+
+// MAIR-1438: invisible, format and bidirectional characters are not a name.
+#[test]
+fn label_rejects_invisible_and_bidi_only() {
+    for c in [
+        '\u{200B}', '\u{FEFF}', '\u{2060}', '\u{3164}', '\u{202E}', '\u{202A}', '\u{2066}',
+        '\u{2069}', '\u{00AD}', '\u{200D}',
+    ] {
+        let alone = c.to_string();
+        assert!(check_label("name", &alone, 64).is_err(), "{c:?} alone");
+        let mixed = format!(" {c} {c}");
+        assert!(
+            check_label("name", &mixed, 64).is_err(),
+            "{c:?} mixed with spaces"
+        );
+    }
+}
+
+#[test]
+fn label_rejects_a_bidi_control_inside_a_name() {
+    for c in ('\u{202A}'..='\u{202E}').chain('\u{2066}'..='\u{2069}') {
+        let spoofed = format!("Service{c}gnp.exe");
+        assert!(check_label("name", &spoofed, 64).is_err(), "{c:?}");
+    }
+    assert!(check_label("name", "Service gnp.exe", 64).is_ok());
+}
+
+#[test]
+fn opaque_rejects_invisible_characters_too() {
+    assert!(check_opaque("token", "\u{200B}", 64).is_err());
+    assert!(check_opaque("token", "ab\u{202E}cd", 64).is_err());
+    assert!(check_opaque("token", "abcd", 64).is_ok());
+}
+
+mod properties {
+    use super::{check_label, check_opaque};
+    use mairie360_api_lib::validation::is_invisible_format;
+    use proptest::prelude::*;
+
+    const INVISIBLE: &[char] = &[
+        '\u{00AD}', '\u{061C}', '\u{180E}', '\u{200B}', '\u{200C}', '\u{200D}', '\u{200E}',
+        '\u{200F}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2060}',
+        '\u{2061}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{3164}', '\u{FEFF}', ' ',
+        '\t', '\n', '\u{00A0}', '\u{2003}', '\u{3000}',
+    ];
+
+    proptest! {
+        #[test]
+        fn a_label_made_only_of_whitespace_or_format_characters_is_refused(
+            chars in prop::collection::vec(prop::sample::select(INVISIBLE), 1..32)
+        ) {
+            let text: String = chars.into_iter().collect();
+            prop_assert!(check_label("name", &text, 64).is_err());
+        }
+
+        #[test]
+        fn a_label_with_a_visible_letter_is_kept(
+            prefix in prop::collection::vec(prop::sample::select(&[' ', 'a', 'é', '1'][..]), 0..8),
+        ) {
+            let text: String = prefix.into_iter().chain(std::iter::once('x')).collect();
+            prop_assert!(check_label("name", &text, 64).is_ok());
+        }
+
+        #[test]
+        fn opaque_values_never_hold_a_format_character(text in "\\PC{0,32}") {
+            let result = check_opaque("v", &text, 64);
+            if text.chars().any(is_invisible_format) {
+                prop_assert!(result.is_err());
+            }
+        }
+    }
+}

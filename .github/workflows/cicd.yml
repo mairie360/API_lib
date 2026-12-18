@@ -21,7 +21,7 @@ jobs:
     permissions:
       contents: write
       packages: read
-    uses: mairie360/CICD/.github/workflows/back-lib-cicd.yml@26a530ec00c1c746f7781a23689e9a6c5588a310 # v6.2.0
+    uses: mairie360/CICD/.github/workflows/back-lib-cicd.yml@403459018327b918e939c4a151b3845f550ef7eb # v6.5.0
     with:
       cicd_version: "26a530ec00c1c746f7781a23689e9a6c5588a310" # v6.2.0
     # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit -- the called workflow is our own centralized CICD

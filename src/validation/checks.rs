@@ -15,13 +15,53 @@ pub fn check_length(field: &str, value: &str, max: usize) -> Result<(), Validati
     Ok(())
 }
 
-/// No control character (Postgres refuses NUL bytes; line breaks are refused too).
+/// Whether `c` is an invisible format character.
+///
+/// Covers Unicode general category `Cf` (zero-width spaces, BOM, bidirectional controls, word
+/// joiner, soft hyphen…) and the filler letters that draw nothing (Hangul fillers). They are invisible or reorder the text around them, so they are refused like control
+/// characters (MAIR-1438). Kept as ranges: the standard library has no general category lookup.
+#[must_use]
+pub fn is_invisible_format(c: char) -> bool {
+    matches!(
+        u32::from(c),
+        0x00AD
+            | 0x0600..=0x0605
+            | 0x061C
+            | 0x06DD
+            | 0x070F
+            | 0x0890..=0x0891
+            | 0x08E2
+            | 0x115F..=0x1160
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x2064
+            | 0x2066..=0x206F
+            | 0x3164
+            | 0xFEFF
+            | 0xFFA0
+            | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x13430..=0x1343F
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0001
+            | 0xE0020..=0xE007F
+    )
+}
+
+/// No control character (Postgres refuses NUL bytes; line breaks are refused too) and no
+/// invisible format character (zero-width, bidirectional control, see [`is_invisible_format`]).
 ///
 /// # Errors
 ///
 /// Returns a [`ValidationError`] naming `field` when `value` holds one.
 pub fn check_no_control(field: &str, value: &str) -> Result<(), ValidationError> {
-    if value.chars().any(char::is_control) {
+    if value
+        .chars()
+        .any(|c| c.is_control() || is_invisible_format(c))
+    {
         return Err(ValidationError::new(
             field,
             "must not contain control characters",
@@ -30,14 +70,19 @@ pub fn check_no_control(field: &str, value: &str) -> Result<(), ValidationError>
     Ok(())
 }
 
-/// A short label (person name, role, group or project name): not blank, at most `max`
-/// characters and no control character.
+/// A short label (person name, role, group or project name).
+///
+/// Needs at least one visible character, at most `max` characters, no control character and no
+/// invisible or bidirectional format character (MAIR-1438).
 ///
 /// # Errors
 ///
 /// Returns a [`ValidationError`] naming `field` when one of the rules is broken.
 pub fn check_label(field: &str, value: &str, max: usize) -> Result<(), ValidationError> {
-    if value.trim().is_empty() {
+    if value
+        .chars()
+        .all(|c| c.is_whitespace() || is_invisible_format(c))
+    {
         return Err(ValidationError::new(field, "must not be empty"));
     }
     check_length(field, value, max)?;

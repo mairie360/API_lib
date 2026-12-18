@@ -135,3 +135,25 @@ async fn path_ids_out_of_range_are_not_found_and_query_ids_bad_requests() {
         StatusCode::BAD_REQUEST
     );
 }
+
+// MAIR-1445: an `InvalidId` goes through a real HTTP response: status AND body.
+#[actix_web::test]
+async fn an_invalid_id_error_answers_400_with_its_plain_text_body() {
+    async fn handler() -> Result<HttpResponse, InvalidId> {
+        let id = try_id_to_sql(u64::from(u32::MAX) + 1)?;
+        Ok(HttpResponse::Ok().body(format!("{id:?}")))
+    }
+    let app = actix_test::init_service(App::new().route("/", web::get().to(handler))).await;
+    let response =
+        actix_test::call_service(&app, actix_test::TestRequest::get().uri("/").to_request()).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    assert!(content_type.starts_with("text/plain"), "{content_type}");
+    let body = actix_test::read_body(response).await;
+    assert_eq!(body, InvalidId.to_string().as_bytes());
+}
